@@ -90,6 +90,7 @@ class FLVDemuxer {
         this._timescale = 1000;
         this._duration = 0;  // int32, in milliseconds
         this._durationOverrided = false;
+        this._hasMetadataFrameRate = false;
         this._referenceFrameRate = {
             fixed: true,
             fps: 23.976,
@@ -433,6 +434,7 @@ class FLVDemuxer {
                 const fps_num = Math.floor(onMetaData.framerate * 1000);
                 if (fps_num > 0) {
                     const fps = fps_num / 1000;
+                    this._hasMetadataFrameRate = true;
                     this._referenceFrameRate.fixed = true;
                     this._referenceFrameRate.fps = fps;
                     this._referenceFrameRate.fps_num = fps_num;
@@ -1442,9 +1444,11 @@ class FLVDemuxer {
                     meta.sarRatio = config.sar_ratio;
                     meta.frameRate = config.frame_rate;
 
-                    if (config.frame_rate.fixed === false ||
-                        config.frame_rate.fps_num === 0 ||
-                        config.frame_rate.fps_den === 0) {
+                    // HEVC can signal VUI timing without a fixed picture rate.
+                    // In that case only an explicit FLV rate takes precedence over the SPS.
+                    if ((config.frame_rate.fixed === false && this._hasMetadataFrameRate) ||
+                        config.frame_rate.fps_num <= 0 ||
+                        config.frame_rate.fps_den <= 0) {
                         meta.frameRate = this._referenceFrameRate;
                     }
 
