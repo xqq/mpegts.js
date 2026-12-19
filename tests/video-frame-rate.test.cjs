@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const loadSource = require('./helpers/load-source.cjs');
+const { concatBytes } = require('./helpers/bytes.cjs');
 const { annexB, av1InTs, h264, h265, av1 } = require('./helpers/video.cjs');
 
 const load = loadSource();
@@ -143,5 +144,56 @@ for (const { label, parsePayload, fps, refSampleDuration } of [
 ]) {
     test(`TS video refSampleDuration follows the timing info, ${label}`, () => {
         assert.deepEqual(dispatchVideoMetadata(parsePayload), { type: 'video', fps, refSampleDuration });
+    });
+}
+
+// An AMF0 onMetaData object with a single Number property.
+function frameRateScript(framerate) {
+    const value = Buffer.alloc(8);
+    value.writeDoubleBE(framerate);
+    return concatBytes(
+        Uint8Array.of(2, 0, 10), Buffer.from('onMetaData'), Uint8Array.of(3),
+        Uint8Array.of(0, 9), Buffer.from('framerate'), Uint8Array.of(0), value,
+        Uint8Array.of(0, 0, 9)
+    );
+}
+
+function dispatchFLVMetadata(sps, framerate) {
+    const FLVDemuxer = load('demux/flv-demuxer.js').default;
+    const { HEVCDecoderConfigurationRecord } = load('demux/h265.ts');
+    const demuxer = new FLVDemuxer({ dataOffset: 9, hasVideoTrack: true, hasAudioTrack: false }, {});
+    const result = {};
+    demuxer.onError = (type, info) => assert.fail(`${type}: ${info}`);
+    demuxer.onMediaInfo = info => { result.mediaFps = info.fps; };
+    demuxer.onTrackMetadata = (type, meta) => {
+        assert.equal(type, 'video');
+        result.trackFps = meta.frameRate.fps;
+        result.refSampleDuration = meta.refSampleDuration;
+    };
+
+    if (framerate !== undefined) {
+        const script = frameRateScript(framerate);
+        demuxer._parseScriptData(script.buffer, 0, script.byteLength);
+    }
+
+    const details = { ...H265Parser.parseVPS(h265.vps), ...H265Parser.parseSPS(sps), ...H265Parser.parsePPS(h265.pps) };
+    const hvcc = new HEVCDecoderConfigurationRecord(h265.vps, sps, h265.pps, details);
+    // Enhanced FLV SequenceStart video tag
+    const tag = concatBytes(Uint8Array.of(0x90), Buffer.from('hvc1'), hvcc.getData());
+    demuxer._parseVideoData(tag.buffer, 0, tag.byteLength, 0, 0);
+    return result;
+}
+
+for (const { label, sps, framerate, fps, duration } of [
+    { label: 'non-fixed timing', sps: h265.sps25, fps: 25, duration: 40 },
+    { label: 'fractional timing', sps: h265.sps30000, fps: 30000 / 1001, duration: 1000 * (1001 / 30000) },
+    { label: 'zero metadata rate', sps: h265.sps25, framerate: 0, fps: 25, duration: 40 },
+    { label: 'explicit 23.976 with non-fixed timing', sps: h265.sps25, framerate: 23.976, fps: 23.976, duration: 1000 * (1000 / 23976) },
+    { label: 'metadata with fixed timing', sps: h265.sps50Fixed, framerate: 30, fps: 50, duration: 20 },
+    { label: 'metadata without timing', sps: h265.spsNoTiming, framerate: 25, fps: 25, duration: 40 },
+    { label: 'no timing or metadata', sps: h265.spsNoTiming, fps: 23.976, duration: 1000 * (1000 / 23976) }
+]) {
+    test(`FLV HEVC frame rate and reference sample duration, ${label}`, () => {
+        assert.deepEqual(dispatchFLVMetadata(sps, framerate), { mediaFps: fps, trackFps: fps, refSampleDuration: duration });
     });
 }
