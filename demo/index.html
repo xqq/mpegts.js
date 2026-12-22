@@ -46,10 +46,11 @@
             <button onclick="player_start()">Start</button>
             <button onclick="player_pause()">Pause</button>
             <button onclick="player_destroy()">Destroy</button>
-            <input style="width:100px" type="text" name="seekpoint"/>
+            <label for="seekpoint">Time (seconds)</label>
+            <input style="width:100px" type="text" name="seekpoint" id="seekpoint"/>
             <button onclick="player_seekto()">SeekTo</button>
         </div>
-        <textarea name="logcatbox" class="logcatBox" rows="10" readonly></textarea>
+        <textarea name="logcatbox" class="logcatBox" rows="10" aria-label="Player log" readonly></textarea>
     </div>
 
     <script src="../dist/mpegts.js"></script>
