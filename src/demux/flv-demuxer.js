@@ -586,14 +586,9 @@ class FLVDemuxer {
                 meta.codec = misc.codec;
                 meta.originalCodec = misc.originalCodec;
                 meta.config = misc.config;
-                // AAC LC frames decode to 1024 PCM samples; HE-AAC (SBR/PS) frames decode to 2048.
-                // Explicit SBR signaling carries both the output and the core sampling rate in the
-                // AudioSpecificConfig, in either order, so the decoder output rate is the higher one.
-                const aacSamplesPerFrame = (misc.originalAudioObjectType === 5 || misc.originalAudioObjectType === 29) ? 2048 : 1024;
-                const aacOutputRate = (aacSamplesPerFrame === 2048 && misc.extensionSamplingRate)
-                    ? Math.max(misc.samplingRate, misc.extensionSamplingRate)
-                    : misc.samplingRate;
-                meta.refSampleDuration = aacSamplesPerFrame / aacOutputRate * meta.timescale;
+                // Every AAC frame carries 1024 samples at the core sampling rate. SBR (HE-AAC) doubles both the
+                // samples and the rate on output, so the duration is the same.
+                meta.refSampleDuration = 1024 / misc.coreSamplingRate * meta.timescale;
                 Log.v(this.TAG, 'Parsed AudioSpecificConfig');
 
                 if (this._isInitialMetadataDispatched()) {
@@ -726,12 +721,17 @@ class FLVDemuxer {
             return;
         }
 
-        if (audioObjectType === 5) {  // HE-AAC?
+        if (audioObjectType === 5 || audioObjectType === 29) {  // HE-AAC, HE-AAC v2 (PS)?
             // 4 bits
             extensionSamplingIndex = ((array[1] & 0x07) << 1) | (array[2] >>> 7);
             // 5 bits
             audioExtensionObjectType = (array[2] & 0x7C) >>> 2;
         }
+
+        // The core rate comes first by the standard. Take the lower one, in case a stream has them swapped.
+        // Read it here, as the workarounds below overwrite extensionSamplingIndex.
+        const coreSamplingRate = Math.min(
+            samplingFrequence, this._mpegSamplingRates[extensionSamplingIndex] || samplingFrequence);
 
         // workarounds for various browsers
         if (Browser.name === 'firefox' && Browser.engine === 'gecko') {
@@ -781,12 +781,10 @@ class FLVDemuxer {
         return {
             config: config,
             samplingRate: samplingFrequence,
-            extensionSamplingRate: (extensionSamplingIndex != null && extensionSamplingIndex < this._mpegSamplingRates.length)
-                ? this._mpegSamplingRates[extensionSamplingIndex] : undefined,
+            coreSamplingRate: coreSamplingRate,
             channelCount: channelConfig,
             codec: 'mp4a.40.' + audioObjectType,
-            originalCodec: 'mp4a.40.' + originalAudioObjectType,
-            originalAudioObjectType: originalAudioObjectType
+            originalCodec: 'mp4a.40.' + originalAudioObjectType
         };
     }
 
