@@ -166,6 +166,11 @@ const PlayerEngineWorker = (self: DedicatedWorkerGlobalScope) => {
     }
 
     function shutdownMSE(): void {
+        if (transmuxer) {
+            transmuxer.close();
+            transmuxer.destroy();
+            transmuxer = null;
+        }
         if (mse_controller) {
             mse_controller.shutdown();
             mse_controller.destroy();
@@ -191,17 +196,26 @@ const PlayerEngineWorker = (self: DedicatedWorkerGlobalScope) => {
         transmuxer = new Transmuxer(media_data_source, config);
 
         transmuxer.on(TransmuxingEvents.INIT_SEGMENT, (type: string, is: any) => {
-            mse_controller!.appendInitSegment(is);
+            if (!mse_controller) {
+                return;
+            }
+            mse_controller.appendInitSegment(is);
         });
         transmuxer.on(TransmuxingEvents.MEDIA_SEGMENT, (type: string, ms: any) => {
-            mse_controller!.appendMediaSegment(ms);
+            if (!mse_controller) {
+                return;
+            }
+            mse_controller.appendMediaSegment(ms);
             self.postMessage({
                 msg: 'buffered_position_changed',
                 buffered_position_milliseconds: ms.info.endDts,
             } as WorkerMessagePacketBufferedPositionChanged);
         });
         transmuxer.on(TransmuxingEvents.LOADING_COMPLETE, () => {
-            mse_controller!.endOfStream();
+            if (!mse_controller) {
+                return;
+            }
+            mse_controller.endOfStream();
             self.postMessage({
                 msg: 'player_event',
                 event: PlayerEvents.LOADING_COMPLETE,

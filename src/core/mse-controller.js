@@ -316,15 +316,10 @@ class MSEController {
             }
 
             // Worker detachment can precede the MediaSource readyState change.
-            let buffered;
-            try {
-                buffered = sb.buffered;
-            } catch (error) {
-                if (error && error.name === 'InvalidStateError') {
-                    this._pendingRemoveRanges[type].length = 0;
-                    continue;
-                }
-                throw error;
+            const buffered = this._readSourceBufferBuffered(sb);
+            if (buffered === null) {
+                this._pendingRemoveRanges[type].length = 0;
+                continue;
             }
 
             // record ranges to be remove from SourceBuffer
@@ -378,6 +373,20 @@ class MSEController {
         }
     }
 
+    _readSourceBufferBuffered(sb) {
+        try {
+            return sb.buffered;
+        } catch (error) {
+            // Worker MediaSource attachment may be closing while an event task
+            // is still queued; InvalidStateError means no ranges can be read.
+            // Ignore it.
+            if (error && error.name === 'InvalidStateError') {
+                return null;
+            }
+            throw error;
+        }
+    }
+
     _needCleanupSourceBuffer() {
         if (!this._config.autoCleanupSourceBuffer) {
             return false;
@@ -388,7 +397,10 @@ class MSEController {
         for (const type in this._sourceBuffers) {
             const sb = this._sourceBuffers[type];
             if (sb) {
-                const buffered = sb.buffered;
+                const buffered = this._readSourceBufferBuffered(sb);
+                if (buffered === null) {
+                    continue;
+                }
                 if (buffered.length >= 1) {
                     if (currentTime - buffered.start(0) >= this._config.autoCleanupMaxBackwardDuration) {
                         return true;
@@ -406,7 +418,10 @@ class MSEController {
         for (const type in this._sourceBuffers) {
             const sb = this._sourceBuffers[type];
             if (sb) {
-                const buffered = sb.buffered;
+                const buffered = this._readSourceBufferBuffered(sb);
+                if (buffered === null) {
+                    continue;
+                }
                 let doRemove = false;
 
                 for (let i = 0; i < buffered.length; i++) {
@@ -462,7 +477,13 @@ class MSEController {
             const ranges = this._pendingRemoveRanges[type];
             while (ranges.length && !sb.updating) {
                 const range = ranges.shift();
-                sb.remove(range.start, range.end);
+                try {
+                    sb.remove(range.start, range.end);
+                } catch (error) {
+                    Log.e(this.TAG, error.message);
+                    ranges.length = 0;
+                    break;
+                }
             }
         }
     }
