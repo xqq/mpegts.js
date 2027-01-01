@@ -54,8 +54,7 @@ class IOController {
 
         this._stashUsed = 0;
         this._stashSize = this._stashInitialSize;
-        this._bufferSize = Math.max(this._stashSize, 1024 * 1024 * 3);  // initial size: 3MB at least
-        this._stashBuffer = new ArrayBuffer(this._bufferSize);
+        this._stashBuffer = null;  // allocated lazily when a chunk needs to be stashed
         this._stashByteStart = 0;
         this._enableStash = true;
         if (config.enableStashBuffer === false) {
@@ -93,6 +92,9 @@ class IOController {
         this._selectSeekHandler();
         this._selectLoader();
         this._createLoader();
+
+        // With stash enabled keep the historical 3MB minimum; without it start small and grow on demand.
+        this._bufferSize = this._enableStash ? Math.max(this._stashSize, 1024 * 1024 * 3) : this._stashSize;
     }
 
     destroy() {
@@ -358,6 +360,12 @@ class IOController {
         // TODO: replace with new url
     }
 
+    _ensureStashBuffer() {
+        if (this._stashBuffer === null) {
+            this._stashBuffer = new ArrayBuffer(this._bufferSize);
+        }
+    }
+
     _expandBuffer(expectedBytes) {
         let bufferNewSize = this._stashSize;
         while (bufferNewSize + 1024 * 1024 * 1 < expectedBytes) {
@@ -474,7 +482,9 @@ class IOController {
             const normalized = this._normalizeSpeed(KBps);
             if (this._speedNormalized !== normalized) {
                 this._speedNormalized = normalized;
-                this._adjustStashSize(normalized);
+                if (this._enableStash) {
+                    this._adjustStashSize(normalized);
+                }
             }
         }
 
@@ -488,6 +498,7 @@ class IOController {
                     if (remain > this._bufferSize) {
                         this._expandBuffer(remain);
                     }
+                    this._ensureStashBuffer();
                     const stashArray = new Uint8Array(this._stashBuffer, 0, this._bufferSize);
                     stashArray.set(new Uint8Array(chunk, consumed), 0);
                     this._stashUsed += remain;
@@ -510,6 +521,7 @@ class IOController {
                 this._stashByteStart += consumed;
             }
         } else {  // enable stash
+            this._ensureStashBuffer();
             if (this._stashUsed === 0 && this._stashByteStart === 0) {  // seeked? or init chunk?
                 // This is the first chunk after seek action
                 this._stashByteStart = byteStart;
