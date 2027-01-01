@@ -31,6 +31,7 @@ class SeekingHandler {
 
     private _request_set_current_time: boolean = false;
     private _seek_request_record_clocktime: number | null = null;
+    private _poll_timer_handle: number | null = null;
     private _idr_sample_list: IDRSampleList = new IDRSampleList();
 
     private e?: any = null;
@@ -58,6 +59,11 @@ class SeekingHandler {
     }
 
     public destroy(): void {
+        if (this._poll_timer_handle != null) {
+            window.clearTimeout(this._poll_timer_handle);
+            this._poll_timer_handle = null;
+        }
+        this._seek_request_record_clocktime = null;
         this._idr_sample_list.clear();
         this._idr_sample_list = null!;
         this._media_element.removeEventListener('seeking', this.e.onMediaSeeking);
@@ -147,12 +153,19 @@ class SeekingHandler {
         // else: Prepare for unbuffered seeking
         // Defer the unbuffered seeking since the seeking bar maybe still being draged
         this._seek_request_record_clocktime = SeekingHandler._getClockTime();
-        window.setTimeout(this._pollAndApplyUnbufferedSeek.bind(this), 50);
+        this._scheduleSeekPoll();
+    }
 
+    private _scheduleSeekPoll(): void {
+        if (this._poll_timer_handle != null) {
+            window.clearTimeout(this._poll_timer_handle);
+        }
+        this._poll_timer_handle = window.setTimeout(this._pollAndApplyUnbufferedSeek.bind(this), 50);
     }
 
     private _pollAndApplyUnbufferedSeek(): void {
-        if (this._seek_request_record_clocktime == null) {
+        this._poll_timer_handle = null;
+        if (this._seek_request_record_clocktime == null || !this._media_element) {
             return;
         }
 
@@ -169,7 +182,7 @@ class SeekingHandler {
                 }
             }
         } else {
-            window.setTimeout(this._pollAndApplyUnbufferedSeek.bind(this), 50);
+            this._scheduleSeekPoll();
         }
     }
 
