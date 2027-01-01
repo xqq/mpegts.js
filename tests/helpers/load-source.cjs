@@ -8,7 +8,8 @@ const compiled = new Map();
 
 // Compile actual JS/TS modules to ES5 CommonJS, then give each test a separate
 // module cache and global scope. No mutation of Node's navigator or require hooks.
-module.exports = function loadSource(globals = {}) {
+// Relative modules may be replaced via overrides keyed by src-relative path.
+module.exports = function loadSource(globals = {}, overrides = {}) {
     const context = vm.createContext({ console, ...globals });
     const modules = new Map();
 
@@ -46,6 +47,11 @@ module.exports = function loadSource(globals = {}) {
 
             if (!resolved) {
                 throw new Error(`Cannot resolve ${specifier} from ${filename}`);
+            }
+
+            const relative = path.relative(sourceRoot, resolved).split(path.sep).join('/');
+            if (Object.prototype.hasOwnProperty.call(overrides, relative)) {
+                return overrides[relative];
             }
 
             return load(resolved);
