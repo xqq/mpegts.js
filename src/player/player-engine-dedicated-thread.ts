@@ -53,6 +53,9 @@ import {
     WorkerMessagePacketTransmuxingEventRecommendSeekpoint,
 } from './player-engine-worker-msg-def.js';
 
+// Give the worker time to reply to the destroy handshake before terminating it anyway.
+const WORKER_DESTROY_TIMEOUT_MS = 2000;
+
 class PlayerEngineDedicatedThread implements PlayerEngine {
 
     private readonly TAG: string = 'PlayerEngineDedicatedThread';
@@ -65,6 +68,7 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
 
     private _worker: Worker;
     private _worker_destroying: boolean = false;
+    private _worker_destroy_timeout: number | null = null;
 
     private _seeking_handler: SeekingHandler | null = null;
     private _loading_controller: LoadingController | null = null;
@@ -138,9 +142,20 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
         this.detachMediaElement();
 
         this._worker_destroying = true;
-        this._worker.postMessage({
+        const worker = this._worker;
+        worker.postMessage({
             cmd: 'destroy'
         } as WorkerCommandPacket);
+        this._worker_destroy_timeout = self.setTimeout(() => {
+            this._worker_destroy_timeout = null;
+            if (this._worker === worker) {
+                this._worker = null!;
+            }
+            if (typeof (worker as any).revokeObjectURL === 'function') {
+                (worker as any).revokeObjectURL();
+            }
+            worker.terminate();
+        }, WORKER_DESTROY_TIMEOUT_MS);
 
         LoggingControl.removeListener(this.e.onLoggingConfigChanged);
         this.e = null;
@@ -366,11 +381,17 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
 
         if (msg == 'destroyed' || this._worker_destroying) {
             this._worker_destroying = false;
-            if (typeof (this._worker as any).revokeObjectURL === 'function') {
-                (this._worker as any).revokeObjectURL();
+            if (this._worker_destroy_timeout != null) {
+                self.clearTimeout(this._worker_destroy_timeout);
+                this._worker_destroy_timeout = null;
             }
-            this._worker?.terminate();
-            this._worker = null!;
+            if (this._worker) {
+                if (typeof (this._worker as any).revokeObjectURL === 'function') {
+                    (this._worker as any).revokeObjectURL();
+                }
+                this._worker.terminate();
+                this._worker = null!;
+            }
             return;
         }
 

@@ -25,6 +25,9 @@ import TransmuxingEvents from './transmuxing-events';
 import TransmuxingWorker from './transmuxing-worker.js';
 import MediaInfo from './media-info.js';
 
+// Give the worker time to reply to the destroy handshake before terminating it anyway.
+const WORKER_DESTROY_TIMEOUT_MS = 2000;
+
 class Transmuxer {
 
     constructor(mediaDataSource, config) {
@@ -36,6 +39,7 @@ class Transmuxer {
                 /** @type {Blob | Worker | null | undefined} */
                 this._worker = work(require.resolve('./transmuxing-worker'));
                 this._workerDestroying = false;
+                this._workerDestroyTimeout = null;
                 this._worker.addEventListener('message', this._onWorkerMessage.bind(this));
                 this._worker.postMessage({cmd: 'init', param: [mediaDataSource, config]});
                 this.e = {
@@ -80,7 +84,18 @@ class Transmuxer {
         if (this._worker) {
             if (!this._workerDestroying) {
                 this._workerDestroying = true;
-                this._worker.postMessage({cmd: 'destroy'});
+                const worker = this._worker;
+                worker.postMessage({cmd: 'destroy'});
+                this._workerDestroyTimeout = self.setTimeout(() => {
+                    this._workerDestroyTimeout = null;
+                    if (this._worker === worker) {
+                        this._worker = null;
+                    }
+                    if (typeof worker.revokeObjectURL === 'function') {
+                        worker.revokeObjectURL();
+                    }
+                    worker.terminate();
+                }, WORKER_DESTROY_TIMEOUT_MS);
                 LoggingControl.removeListener(this.e.onLoggingConfigChanged);
                 this.e = null;
             }
@@ -277,11 +292,17 @@ class Transmuxer {
 
         if (message.msg === 'destroyed' || this._workerDestroying) {
             this._workerDestroying = false;
-            if (typeof this._worker.revokeObjectURL === 'function') {
-                this._worker.revokeObjectURL();
+            if (this._workerDestroyTimeout != null) {
+                self.clearTimeout(this._workerDestroyTimeout);
+                this._workerDestroyTimeout = null;
             }
-            this._worker.terminate();
-            this._worker = null;
+            if (this._worker) {
+                if (typeof this._worker.revokeObjectURL === 'function') {
+                    this._worker.revokeObjectURL();
+                }
+                this._worker.terminate();
+                this._worker = null;
+            }
             return;
         }
 
